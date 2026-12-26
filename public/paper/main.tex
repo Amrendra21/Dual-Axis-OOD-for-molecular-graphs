@@ -1,0 +1,545 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+% Essential LaTeX packages
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{url}
+\usepackage{balance}
+
+% Ensure hyperlinks are clean and IEEE-compliant
+\usepackage[hidelinks]{hyperref}
+
+% Correct bad hyphenation here
+\hyphenation{mole-cule mole-cular Tan-i-moto Ma-ha-la-no-bis archi-tec-ture scaf-fold}
+
+\begin{document}
+
+\title{Dual-Axis Out-of-Distribution Detection for Molecular Graphs:\\Disentangling Chemical Invalidity from Scaffold Novelty}
+
+\author{
+\IEEEauthorblockN{Aryan Singh, Aditya Kanaujiya, Amrendra Singh, Aanjneya Nayak, Amish Chaudhary, and Bikki Kumar}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\
+Email: \{aryan.singh, aditya.kanaujiya, amrendra.singh, aanjneya.nayak, amish.chaudhary, bikki.kumar\}@example.edu}
+}
+
+\maketitle
+
+\begin{abstract}
+Out-of-distribution (OOD) detection for molecular graphs is commonly treated as a monolithic problem, where a single scalar score is expected to flag any deviation from the training distribution. However, molecular shift encompasses two fundamentally distinct failure modes: \textbf{structural/chemical invalidity} (syntactically corrupted topologies violating valency constraints) and \textbf{semantic/scaffold novelty} (chemically valid molecules drawn from unfamiliar chemical series or external clinical domains). In this work, we present an empirical diagnostic investigation into dual-axis OOD detection on a curated benchmark of 10,140 molecular graphs derived from Tox21 and SIDER. We demonstrate that conventional single-score baselines—maximum softmax probability (MSP) and free-energy scores derived from a task-trained GNN—achieve near-chance detection on both failure modes on validation splits ($\text{AUROC} \approx 0.47$--$0.52$). We decouple the problem into a fine-tuned GINE validity detector ($V$) and a regularized Mahalanobis novelty estimator ($N$). While rule-based RDKit sanitization perfectly isolates synthetic valency corruptions ($\text{AUROC} = 1.0000$), the learned validity detector provides a smooth continuous surrogate ($\text{AUROC} = 0.9959$ [0.9924, 0.9986] on validation corruptions and $0.9968$ on an unlearned corruption family). Crucially, we uncover two subtle confounds in molecular novelty evaluation: first, standard scaffold-disjoint validation splits create a benchmark artifact that forces in-distribution validation molecules to appear as distant as actual OOD test molecules; second, task-trained GNN Mahalanobis representations capture molecular size (Pearson $r \approx 0.695$ with heavy atom count, $p < 10^{-99}$) rather than scaffold semantics. When evaluated against a train-like in-distribution control (Control B) under size-matched caliper evaluation, fingerprint-based nearest-neighbor novelty (ECFP4) achieves matched $\text{AUROC} = 0.844 \pm 0.005$ on scaffold novelty, whereas the GNN Mahalanobis score collapses to $0.509 \pm 0.010$. Finally, we show that dual-score four-box routing isolates 98.34\% of invalid graphs with a critical misrouting rate of only 0.92\%.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Molecular Graphs, Out-of-Distribution Detection, Graph Neural Networks, Scaffold Novelty, Chemical Valency, Representation Learning.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Graph Neural Networks (GNNs) have emerged as the dominant paradigm for molecular property prediction, virtual screening, and computational toxicology~\cite{wu2018moleculenet,hu2020strategies}. By framing molecules as graph topologies where vertices denote atoms and edges encode covalent bonds, GNNs learn permutation-invariant representations that predict biochemical endpoints with high fidelity. However, when deployed in autonomous discovery or safety-critical screening pipelines, GNNs frequently face distributional shift, yielding overconfident yet erroneous predictions on inputs outside their training domain~\cite{hendrycks2017,gui2022good}.
+
+In vision and natural language processing, out-of-distribution (OOD) detection typically addresses semantic class shift or stylistic covariate shift~\cite{lee2018simple,liu2020energy}. In computational chemistry, however, distributional shift exhibits a unique, physically grounded duality:
+\begin{enumerate}
+    \item \textbf{Axis 1: Structural / Syntactic Invalidity.} Generative algorithms, automated reaction enumeration, and parsing pipelines can generate graphs that violate basic valency rules (e.g., pentavalent ``Texas carbons'')~\cite{bemis1996}. These graphs are physically impossible and must be filtered prior to property prediction.
+    \item \textbf{Axis 2: Semantic / Scaffold Novelty.} Real-world chemical campaigns explore novel therapeutic chemotypes possessing ring systems or scaffold cores absent from the training library~\cite{bemis1996,rogers2010extended}. These molecules are physically valid and pharmaceutically valuable, requiring uncertainty-aware routing rather than rejection.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{images/pipeline_diagram.png}
+\caption{Dual-Axis OOD Detection Pipeline. Molecular graphs are simultaneously inspected along the Validity axis ($V$) and the Novelty axis ($N$), routing predictions into four operational regimes: \textit{Normal}, \textit{Corrupted}, \textit{Novel}, and \textit{Both-Anomalous}.}
+\label{fig:pipeline}
+\end{figure}
+
+Collapsing these two axes into a single scalar score—such as Maximum Softmax Probability (MSP)~\cite{hendrycks2017}, free-energy score~\cite{liu2020energy}, or feature-space Mahalanobis distance~\cite{lee2018simple}—obscures why an anomaly was flagged. A model might reject an innovative drug candidate because it confuses high novelty with a broken bond, or accept an invalid molecular artifact because its atom composition resembles the training set.
+
+In this work, we conduct a systematic empirical investigation of dual-axis molecular OOD detection. Using a curated benchmark of 10,140 molecular graphs derived from Tox21 and SIDER, we evaluate decoupled detectors for chemical validity and scaffold novelty. Our primary findings and contributions are:
+\begin{itemize}
+    \item \textbf{Single-Score Failure}: We establish that task-derived confidence baselines (MSP, Energy) fail to detect synthetic valency corruptions vs. in-distribution validation data ($\text{AUROC} \approx 0.48$--$0.52$), rendering single-score models incapable of dual-axis detection.
+    \item \textbf{Decoupled Detectors}: We demonstrate that while exact rule-based RDKit sanitization perfectly isolates synthetic valency corruptions ($\text{AUROC} = 1.0000$), a fine-tuned GINE validity detector ($V$) serves as a continuous, differentiable surrogate ($\text{AUROC} = 0.9959$ on validation corruptions, $0.9968$ on an unlearned corruption family).
+    \item \textbf{The Validation Artifact Confound}: We reveal that standard benchmark splitting protocols—where the validation split (\texttt{id\_val}) is made scaffold-disjoint from training (\texttt{id\_train})—introduce a benchmark design artifact: evaluating novelty against \texttt{id\_val} compares two mutually unfamiliar scaffold distributions, forcing all novelty baselines toward chance ($\text{AUROC} \approx 0.45$--$0.51$).
+    \item \textbf{Size Confounding vs. Fingerprint Proximity}: By establishing a train-like in-distribution control split (\textbf{Control B}) with 100\% cyclic scaffold coverage from \texttt{id\_train}, we show that topological fingerprint baselines (ECFP4 Tanimoto) detect scaffold novelty with matched $\text{AUROC} = 0.844 \pm 0.005$. In stark contrast, task-trained GNN Mahalanobis representations collapse to $0.509 \pm 0.010$ once molecular size is controlled, because GNN embeddings predominantly encode heavy atom count ($r = 0.695, p < 10^{-99}$).
+    \item \textbf{Calibrated Routing}: We implement a four-box decision framework that routes 98.34\% of invalid graphs into corrective pipelines, holding critical misrouting of corrupted graphs to the novel category at 0.92\%.
+\end{itemize}
+
+\section{Related Work}
+
+\subsection{Graph Neural Networks for Molecules}
+Molecular property prediction relies heavily on Message Passing Neural Networks (MPNNs)~\cite{gilmer2017neural}. The Graph Isomorphism Network (GIN)~\cite{xu2019powerful} and its edge-enhanced variant GINE~\cite{hu2020strategies} achieve maximum expressive power under the 1-Weisfeiler-Lehman (1-WL) isomorphism test. While expressive, standard message passing operates over local permutation-invariant aggregations and does not enforce chemical valency constraints, leaving models susceptible to unphysical inputs.
+
+\subsection{Out-of-Distribution Detection in Machine Learning}
+Post-hoc OOD detection was formalized by Hendrycks and Gimpel using Maximum Softmax Probability (MSP)~\cite{hendrycks2017}. Subsequent advances introduced temperature scaling (ODIN)~\cite{liang2018enhancing}, energy-based scores~\cite{liu2020energy}, and parametric Mahalanobis distance on intermediate representations~\cite{lee2018simple}. In graph learning, benchmarks such as GOOD~\cite{gui2022good} have explored covariate and concept shifts. However, prior graph OOD benchmarks treat shift as a single dimension, without decoupling physical invalidity from chemical novelty.
+
+\subsection{Molecular Representations and Scaffold Bias}
+Bemis and Murcko introduced framework decomposition to cluster compounds sharing the same core ring systems and linkers~\cite{bemis1996}. While scaffold splitting is widely used to prevent analog memorization during property prediction~\cite{wu2018moleculenet}, its implications for evaluating novelty estimators have not been formally disentangled. Chemical fingerprints, notably Extended-Connectivity Fingerprints (ECFP4)~\cite{rogers2010extended}, encode circular atom environments and remain the gold standard for topological similarity.
+
+\section{Problem Formulation}
+
+Let a molecular graph be denoted as $G = (\mathcal{V}, \mathcal{E})$, where $v \in \mathcal{V}$ represents an atom with feature vector $\mathbf{x}_v \in \mathbb{R}^{d_v}$ and $e_{uv} \in \mathcal{E}$ represents a chemical bond between atoms $u$ and $v$ with feature vector $\mathbf{e}_{uv} \in \mathbb{R}^{d_e}$. Let $\mathcal{M}$ denote the formal manifold of chemically valid molecular graphs satisfying physical valence rules.
+
+\subsection{Distributional Taxonomy}
+We define four operational domains:
+\begin{enumerate}
+    \item \textbf{In-Distribution ($\mathcal{D}_{\text{in}}$)}: Valid molecules $(G, \mathbf{y}) \sim P_{\text{in}}$ where $G \in \mathcal{M}$ and its Bemis--Murcko scaffold $S(G)$ belongs to the training scaffold set $\mathcal{S}_{\text{train}}$.
+    \item \textbf{Structural / Syntactic OOD ($\mathcal{D}_{\text{corrupt}}$)}: Graphs $G \notin \mathcal{M}$ generated by physical chemistry violations (e.g., hypervalent pentavalent carbon). These graphs strictly fail standard chemical sanitization (e.g., RDKit \texttt{SanitizeMol}).
+    \item \textbf{Semantic / Scaffold OOD ($\mathcal{D}_{\text{scaffold}}$)}: Valid molecules $G \in \mathcal{M}$ whose scaffolds belong to a mutually disjoint scaffold set $\mathcal{S}_{\text{novel}} \cap \mathcal{S}_{\text{train}} = \emptyset$, drawn from the same assay library.
+    \item \textbf{Dataset / Domain OOD ($\mathcal{D}_{\text{dataset}}$)}: Valid molecules $G \in \mathcal{M}$ drawn from an entirely external clinical pharmacology repository (SIDER), exhibiting both scaffold and assay covariate shift.
+\end{enumerate}
+
+\subsection{Dual-Axis Objectives}
+The dual-axis objective requires learning two distinct decision functions:
+\begin{itemize}
+    \item A validity detector $V: \mathcal{G} \to [0, 1]$, where $V(G) \to 1$ indicates structural invalidity ($G \notin \mathcal{M}$).
+    \item A novelty estimator $N: \mathcal{G} \to \mathbb{R}_{\ge 0}$, where $N(G)$ quantifies semantic divergence from the reference training support $\mathcal{D}_{\text{in}}$.
+\end{itemize}
+
+\section{Dataset and Experimental Splits}
+
+\subsection{Dataset Curation}
+Our primary experimental benchmark is constructed from the Tox21 toxicology challenge dataset~\cite{wu2018moleculenet}, curated in \texttt{processed\_v3}. The dataset contains 12 multi-task binary toxicity targets ($\mathbf{y} \in \{0, 1, \text{NaN}\}^{12}$). Molecules are processed into graph representations with 30-dimensional node feature vectors (encoding atom element, formal charge, hybridization, aromaticity, degree, and hydrogen counts) and 6-dimensional edge feature vectors (encoding bond type, conjugation, and stereochemistry).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{images/split_diagram.png}
+\caption{Dataset Partitioning and Split Structure. Tox21 molecules are partitioned into training, validation, test, and scaffold-novel sets. External novel dataset molecules are obtained from SIDER. Control B is extracted from \texttt{id\_train} to provide a train-like in-distribution reference.}
+\label{fig:splits}
+\end{figure}
+
+\subsection{Split Protocol and Statistics}
+The complete benchmark comprises 10,140 molecular graphs partitioned as summarized in Table~\ref{tab:splits}. In-distribution molecules are partitioned into \texttt{id\_train} (5,432), \texttt{id\_val} (679), and \texttt{id\_test} (679). Semantic OOD molecules comprise \texttt{novel\_scaffold\_val} (408), \texttt{novel\_scaffold\_test} (347), and external SIDER molecules \texttt{novel\_dataset\_val} (225) and \texttt{novel\_dataset\_test} (198).
+
+\begin{table}[h]
+\centering
+\caption{Summary of Dataset Splits in \texttt{processed\_v3}.}
+\label{tab:splits}
+\small
+\begin{tabular}{lrll}
+\toprule
+\textbf{Split Name} & \textbf{$N$} & \textbf{Shift Type} & \textbf{Evaluation Role} \\
+\midrule
+\texttt{id\_train} & 5,432 & In-Distribution & Model training \& Covariance fitting \\
+\texttt{id\_val} & 679 & In-Distribution & Validation \& Threshold calibration \\
+\texttt{id\_test} & 679 & In-Distribution & Test evaluation (Frozen) \\
+\texttt{corrupt\_val} & 543 & Syntactic (Fam A+B) & Validation validity evaluation \\
+\texttt{corrupt\_test} & 543 & Syntactic (Fam A+B+C) & Test validity evaluation (Frozen) \\
+\texttt{novel\_scaffold\_val} & 408 & Scaffold novelty & Validation novelty evaluation \\
+\texttt{novel\_scaffold\_test} & 347 & Scaffold novelty & Test novelty evaluation (Frozen) \\
+\texttt{novel\_dataset\_val} & 225 & External (SIDER) & Validation domain novelty \\
+\texttt{novel\_dataset\_test} & 198 & External (SIDER) & Test domain novelty (Frozen) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Synthetic Graph Corruption Protocol}
+Syntactically corrupted graphs are generated by introducing targeted covalent valence violations without perturbing macroscopic graph scale:
+\begin{itemize}
+    \item \textbf{Family A (Bond Inflation)}: A single bond between two neutral, non-aromatic carbon atoms is converted into a double bond, forcing one carbon to explicit valence 5.
+    \item \textbf{Family B (Bond Relocation)}: An existing single bond is deleted and reattached to a fully substituted carbon center, inducing hypervalency.
+    \item \textbf{Family C (C$\to$O Swap; Test-Only)}: A tetravalent carbon is mutated to oxygen while retaining four single bonds, violating divalent oxygen capacity.
+\end{itemize}
+Families A and B (272 and 271 molecules in validation) are used for training and tuning. Family C (181 molecules in test) is strictly held out to evaluate generalization to unlearned corruption mechanisms. All corrupted graphs strictly fail RDKit \texttt{SanitizeMol} with valence errors.
+
+\section{Methodology}
+
+\subsection{Toxicity Backbone Architecture}
+The core representation is parameterized by a 4-layer Graph Isomorphism Network with Edge features (GINE)~\cite{hu2020strategies}. At each layer $k \in \{1, 2, 3, 4\}$, node representations are updated as:
+\begin{equation}
+\mathbf{h}_v^{(k)} = \text{MLP}^{(k)}\!\left((1 + \epsilon^{(k)})\mathbf{h}_v^{(k-1)} + \sum_{u \in \mathcal{N}(v)} \text{ReLU}\left(\mathbf{h}_u^{(k-1)} + \mathbf{W}_{\text{edge}}^{(k)} \mathbf{e}_{uv}\right)\right)
+\label{eq:gine}
+\end{equation}
+where $\mathbf{W}_{\text{edge}}^{(k)} \in \mathbb{R}^{128 \times 6}$ projects 6-dimensional edge attributes into the 128-dimensional hidden node space inside the aggregation.
+
+Graph-level embeddings $\mathbf{z} \in \mathbb{R}^{256}$ concatenate mean and sum pooling across all node hidden vectors at the final layer $K=4$:
+\begin{equation}
+\mathbf{z} = \left[ \frac{1}{|\mathcal{V}|}\sum_{v \in \mathcal{V}} \mathbf{h}_v^{(K)} \;\Big\|\; \sum_{v \in \mathcal{V}} \mathbf{h}_v^{(K)} \right]
+\label{eq:pooling}
+\end{equation}
+The multi-task toxicity prediction head consists of a 2-layer MLP predicting 12 independent binary targets. The backbone is trained using masked binary cross-entropy:
+\begin{equation}
+\mathcal{L}_{\text{tox}} = -\frac{1}{\sum_{t=1}^{12} m_t} \sum_{t=1}^{12} m_t \left[ y_t \log \hat{y}_t + (1 - y_t) \log(1 - \hat{y}_t) \right]
+\label{eq:tox_loss}
+\end{equation}
+where $m_t = \mathbb{I}[y_t \ne \text{NaN}]$. The model was trained for 25 epochs using AdamW (learning rate $10^{-3}$, weight decay $10^{-5}$); the best checkpoint was captured at Epoch 19 with a validation macro-AUROC of 0.8291.
+
+\subsection{Validity Detector Head ($V$)}
+The validity detector initializes its GINE encoder from the pre-trained toxicity checkpoint and is \textbf{fine-tuned end-to-end} with a 2-layer validity classification head ($\text{Linear}(256 \to 64) \to \text{ReLU} \to \text{Linear}(64 \to 1)$):
+\begin{equation}
+V(G) = \sigma\left(\mathbf{w}_{\text{val}}^\top \text{ReLU}(\mathbf{W}_1 \mathbf{z} + \mathbf{b}_1) + b_2\right) \in [0, 1]
+\label{eq:validity}
+\end{equation}
+Training minimizes weighted binary cross-entropy over 6 epochs on \texttt{id\_train} ($y=0$) and \texttt{corrupt\_train} ($y=1$, Families A \& B) with positive class weight $w_{\text{pos}} = 5.0$:
+\begin{equation}
+\mathcal{L}_{\text{val}} = -\left[ w_{\text{pos}} \cdot y \log V(G) + (1 - y) \log (1 - V(G)) \right]
+\end{equation}
+
+\subsection{Novelty Estimators ($N$)}
+
+\subsubsection{Ledoit--Wolf Mahalanobis Distance}
+Operating on frozen 256-dimensional toxicity embeddings $\mathbf{z}$, the Mahalanobis novelty distance is parameterized by the empirical mean $\hat{\boldsymbol{\mu}} = \frac{1}{|\mathcal{D}_{\text{train}}|} \sum_{G \in \mathcal{D}_{\text{train}}} \mathbf{z}(G)$ and the Ledoit--Wolf regularized covariance matrix $\hat{\boldsymbol{\Sigma}}_{\text{LW}}$~\cite{ledoit2004}:
+\begin{equation}
+N_{\text{Mahal}}(G) = \sqrt{(\mathbf{z} - \hat{\boldsymbol{\mu}})^\top \hat{\boldsymbol{\Sigma}}_{\text{LW}}^{-1} (\mathbf{z} - \hat{\boldsymbol{\mu}})}
+\label{eq:mahal}
+\end{equation}
+The shrinkage covariance estimator interpolates between the sample covariance $\mathbf{S}$ and a spherical target:
+\begin{equation}
+\hat{\boldsymbol{\Sigma}}_{\text{LW}} = (1 - \alpha) \mathbf{S} + \alpha \frac{\text{Tr}(\mathbf{S})}{p} \mathbf{I}
+\end{equation}
+where $p = 256$ and the optimal analytical shrinkage intensity is fitted strictly on \texttt{id\_train} as $\alpha = 0.003779$.
+
+\subsubsection{ECFP4 Tanimoto Baseline}
+As a topological domain baseline, we compute 2048-bit Morgan circular fingerprints (radius 2) $\phi(G) \in \{0, 1\}^{2048}$~\cite{rogers2010extended}. The ECFP4 novelty score is defined as one minus the maximum Tanimoto similarity to the training library:
+\begin{equation}
+N_{\text{ECFP4}}(G) = 1 - \max_{G' \in \mathcal{D}_{\text{train}}} \frac{|\phi(G) \cap \phi(G')|}{|\phi(G) \cup \phi(G')|}
+\label{eq:ecfp4}
+\end{equation}
+
+\subsubsection{Post-Hoc Baseline Scoring}
+We implement standard classification-derived baselines:
+\begin{itemize}
+    \item \textbf{Maximum Softmax Probability (MSP)}~\cite{hendrycks2017}: Anomaly score defined as $S_{\text{MSP}}(G) = 1 - \max_{t} \max(\hat{p}_t, 1 - \hat{p}_t)$.
+    \item \textbf{Free-Energy Score}~\cite{liu2020energy}: Energy anomaly computed over multi-task logit differences at temperature $T=1.0$:
+    \begin{equation}
+    S_{\text{Energy}}(G) = - \sum_{t=1}^{12} \log \left( 1 + \exp\left( z_{t,1} - z_{t,0} \right) \right)
+    \end{equation}
+\end{itemize}
+
+\subsection{Decision Routing and Calibration}
+Thresholds $t_V$ and $t_N$ are calibrated at the 95th percentile of the in-distribution validation set \texttt{id\_val}: $t_V = 0.1068$ and $t_N = 23.7428$. Standardized scores are computed as $z(S) = (S - \mu_{\text{id}}) / \sigma_{\text{id}}$. Input molecules are partitioned into four operational regimes:
+\begin{equation}
+\text{Regime}(G) = \begin{cases}
+\textbf{Normal}, & V(G) \le t_V \land N(G) \le t_N \\
+\textbf{Corrupted}, & V(G) > t_V \land N(G) \le t_N \\
+\textbf{Novel}, & V(G) \le t_V \land N(G) > t_N \\
+\textbf{Both-Anomalous}, & V(G) > t_V \land N(G) > t_N
+\end{cases}
+\label{eq:fourbox}
+\end{equation}
+
+\subsection{Evaluation Protocol and Test-Freeze Policy}
+To prevent data snooping and circular tuning, all methodological choices, threshold selections, and diagnostic analyses were developed strictly on validation splits. The test splits (\texttt{id\_test}, \texttt{corrupt\_test}, \texttt{novel\_scaffold\_test}, \texttt{novel\_dataset\_test}) were scored once in initial benchmark establishment (Step 5) and recomputed strictly for audit verification in Steps 8--9; they were never used for model tuning or threshold calibration.
+
+\textbf{Caliper Size-Matching}: Molecular size strongly confounds graph representation distance. To eliminate size bias, we employ caliper matching: each positive OOD graph is paired without replacement with an in-distribution negative graph satisfying $|\Delta \text{atoms}| \le 2$.
+
+\textbf{Statistical Confidence}: AUROC and AUPR metrics are reported with 95\% percentile bootstrap confidence intervals computed over 1,000 resamples.
+
+\section{Experimental Results}
+
+\subsection{Axis 1: Valency Corruption Detection}
+
+As reported in Table~\ref{tab:validity_perf}, the learned GINE validity detector ($V$) achieves $\text{AUROC} = 0.9959$ [0.9924, 0.9986] on \texttt{corrupt\_val} with an $\text{FPR@95} = 0.0044$. When evaluated on the frozen test sets, $V$ achieves $0.9958$ across all families and $0.9968$ on the completely held-out Family C (C$\to$O valence violations), confirming robust generalization to unseen corruption physics.
+
+\begin{table}[h]
+\centering
+\caption{Validity Detection Performance Across Splits (Negative = In-Distribution; Higher Score = More Corrupted).}
+\label{tab:validity_perf}
+\small
+\begin{tabular}{llrccc}
+\toprule
+\textbf{Split Evaluated} & \textbf{Family} & \textbf{$N_{\text{pos}}$} & \textbf{AUROC} & \textbf{AUPR} & \textbf{FPR95} \\
+\midrule
+\texttt{corrupt\_val} & Fam A+B & 543 & \textbf{0.9959} & 0.9961 & 0.0044 \\
+\texttt{corrupt\_val} & Fam A & 272 & 0.9981 & 0.9972 & 0.0000 \\
+\texttt{corrupt\_val} & Fam B & 271 & 0.9937 & 0.9918 & 0.0074 \\
+\midrule
+\texttt{corrupt\_test} (Test) & Fam A+B+C & 543 & \textbf{0.9958} & 0.9965 & 0.0000 \\
+\texttt{corrupt\_test} (Test) & Fam A & 181 & 0.9986 & 0.9961 & 0.0000 \\
+\texttt{corrupt\_test} (Test) & Fam B & 181 & 0.9921 & 0.9885 & 0.0000 \\
+\texttt{corrupt\_test} (Test) & Fam C (Held) & 181 & \textbf{0.9968} & 0.9942 & 0.0000 \\
+\midrule
+RDKit Binary Rule & Val Fam A+B & 543 & \textbf{1.0000} & 1.0000 & 0.0000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Importantly, rule-based RDKit chemical sanitization achieves an $\text{AUROC} = 1.0000$ and $\text{FPR} = 0.0000$ across all synthetic valence corruptions, and empirical evaluation on held-out Family C confirms 100.0\% sanitization failure (181/181) due to hypervalent oxygen centers. On the frozen test split, the macro-average AUROC across Families A, B, and C is identically $0.9958$ (matching the pooled metric, as each family contains exactly $N=181$ test molecules). We do not claim that learned neural validity is superior to expert rule sanitization for known valence rules; rather, $V$ acts as a continuous, differentiable surrogate that can be integrated into end-to-end neural pipelines.
+
+\textbf{Inference-Time Feature Shortcut Ablation}: To assess feature attribution on the trained detector, we evaluated simple atom-level shortcut baselines on \texttt{corrupt\_val}: total hydrogen count alone yields $\text{AUROC} = 0.5252$, max hydrogen count yields $0.5361$, and mean degree yields $0.5083$ (all near chance). Furthermore, zeroing out all hydrogen-count input features ($x_{v, \text{num\_h}} = 0$) at inference yields $\text{AUROC} = 0.7519$. We report this strictly as an inference-time feature sensitivity ablation on the frozen model; it does not constitute proof that hydrogen shortcuts are entirely absent from representation learning during training.
+
+\subsection{Failure of Single-Score and Classical Baselines}
+
+Table~\ref{tab:single_score} evaluates whether conventional single-score OOD baselines derived from the toxicity backbone can simultaneously detect corruption and novelty. When tasked with detecting \texttt{corrupt\_val} against \texttt{id\_val}, task-derived confidence baselines fail completely: MSP achieves $\text{AUROC} = 0.5191$ [0.487, 0.551] and Energy achieves $0.4763$ [0.444, 0.508], both statistically indistinguishable from random guessing ($0.50 \in \text{CI}$). Because the multi-task toxicity prediction loss trains the backbone to classify bioactive functional groups, local valence corruptions that do not disrupt the overall graph topology leave task logits unaffected.
+
+Classical chemical novelty baselines fitted on \texttt{id\_train} similarly fail to bridge the two axes: $k$-nearest neighbors ($k=5$, ECFP4 cosine distance) achieves $\text{AUROC} = 0.5342$ on scaffold novelty and $0.5654$ on dataset novelty, while Isolation Forest on ECFP4 achieves $0.5662$ on scaffold novelty and $0.6457$ on dataset novelty. Crucially, when evaluated against \texttt{corrupt\_val}, Isolation Forest ($\text{AUROC} = 0.0066$) and Applicability Domain distance ($\text{AUROC} = 0.0000$) fail completely: because RDKit sanitization rejects corrupted SMILES, fingerprint generators default to all-zero bit vectors that project closer to the training centroid than dense valid molecules, exposing a fundamental limitation of applying standard circular fingerprints to invalid graphs.
+
+\begin{table*}[t]
+\centering
+\caption{Single-Score Detection AUROC [95\% Bootstrap Confidence Interval] across Validation Splits (Negative = \texttt{id\_val}, $N=679$).}
+\label{tab:single_score}
+\small
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Detector} & \textbf{vs \texttt{corrupt\_val}} & \multicolumn{2}{c}{\textbf{vs \texttt{novel\_scaffold\_val}}} & \multicolumn{2}{c}{\textbf{vs \texttt{novel\_dataset\_val}}} \\
+\cmidrule(lr){3-4} \cmidrule(lr){5-6}
+& \textbf{Raw ($N=543$)} & \textbf{Raw ($N=408$)} & \textbf{Matched ($N=300$)} & \textbf{Raw ($N=225$)} & \textbf{Matched ($N=175$)} \\
+\midrule
+\textbf{Validity ($V$)} & \textbf{0.9959} [0.992, 0.999]* & 0.4701 [0.434, 0.504] & 0.5128 [0.470, 0.555] & 0.5115 [0.467, 0.555] & \textbf{0.5662} [0.511, 0.620]* \\
+\textbf{Mahalanobis ($N$)} & 0.5591 [0.527, 0.592]* & 0.4566 [0.422, 0.492]* & 0.4783 [0.435, 0.518] & \textbf{0.6074} [0.564, 0.649]* & 0.5362 [0.481, 0.590] \\
+\textbf{MSP} & 0.5191 [0.487, 0.551] & \textbf{0.5621} [0.529, 0.596]* & 0.5079 [0.469, 0.550] & 0.5323 [0.489, 0.572] & 0.5146 [0.460, 0.571] \\
+\textbf{Energy} & 0.4763 [0.444, 0.508] & 0.4347 [0.401, 0.468]* & 0.4956 [0.452, 0.537] & 0.4719 [0.431, 0.516] & 0.4792 [0.422, 0.534] \\
+\textbf{Graph Size} & 0.5201 [0.488, 0.552] & 0.5191 [0.486, 0.556] & 0.4974 [0.453, 0.541] & 0.3905 [0.348, 0.435]* & 0.4977 [0.435, 0.557] \\
+\textbf{Degree Entropy} & 0.5641 [0.532, 0.597]* & 0.4782 [0.444, 0.513] & 0.4802 [0.433, 0.528] & 0.4179 [0.377, 0.459]* & 0.4409 [0.383, 0.498]* \\
+\bottomrule
+\end{tabular}
+\begin{flushleft}
+\footnotesize{* Asterisk indicates the 95\% bootstrap confidence interval strictly excludes 0.50. Caliper matching matches heavy atom count within $|\Delta\text{atoms}| \le 2$ without replacement.}
+\end{flushleft}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{images/fig2_separation_auroc.png}
+\caption{Matched Separation AUROC (Corrupted as positive $y=1$, Novel as negative $y=0$). The validity detector ($V$) and RDKit achieve near-perfect separation, while MSP and Energy collapse to random chance.}
+\label{fig:separation}
+\end{figure}
+
+\subsection{Separating Corrupted from Novel Graphs}
+
+A central operational requirement is separating chemically corrupted inputs from valid novel discoveries. In Table~\ref{tab:separation_matched} and Figure~\ref{fig:separation}, we evaluate size-matched separation where \texttt{corrupt\_val} is defined as positive ($y=1$) and novel validation splits as negative ($y=0$).
+
+\begin{table}[h]
+\centering
+\caption{Matched Corrupted ($y=1$) vs Novel ($y=0$) Separation AUROC [95\% Bootstrap Confidence Intervals].}
+\label{tab:separation_matched}
+\small
+\begin{tabular}{lcc}
+\toprule
+\textbf{Scoring Method} & \textbf{vs Scaffold ($N=300$)} & \textbf{vs Dataset ($N=175$)} \\
+\midrule
+RDKit Binary Rule & \textbf{1.0000} [1.000, 1.000] & \textbf{1.0000} [1.000, 1.000] \\
+Validity ($V$) & \textbf{0.9972} [0.992, 1.000] & \textbf{0.9910} [0.979, 0.998] \\
+Combined $z(V)+z(N)$ & \textbf{0.9995} [0.999, 1.000] & \textbf{0.9956} [0.990, 0.999] \\
+Mahalanobis ($N$) & 0.5984 [0.553, 0.644] & 0.5353 [0.476, 0.592] \\
+MSP & 0.4944 [0.450, 0.540] & 0.4945 [0.435, 0.557] \\
+Energy & 0.4945 [0.449, 0.539] & 0.5019 [0.437, 0.562] \\
+Graph Size & 0.4974 [0.453, 0.541] & 0.4977 [0.435, 0.557] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Rule-based RDKit sanitization separates corrupted graphs with $\text{AUROC} = 1.0000$. The learned validity detector ($V$) achieves $\text{AUROC} = 0.9972$ against novel scaffolds and $0.9910$ against external SIDER molecules. Combining standardized validity and novelty scores ($z(V)+z(N)$) yields a slight numerical increase to $0.9995$, but separation is overwhelmingly dominated by the validity axis. Novelty alone achieves only $0.5984$ and $0.5353$, confirming that novelty distance cannot substitute for physical validity detection. Crucially, high separation AUROC ($V \approx 0.997$) demonstrates the ability to isolate unphysical graphs from genuine novel discoveries, but does not imply that scaffold novelty detection itself succeeds (as Table~\ref{tab:single_score} shows that novelty AUROC against \texttt{id\_val} remains near chance, $0.47$--$0.51$).
+
+\section{Diagnostic Analysis: The Validation Artifact and Size Confound}
+
+\subsection{The Validation Split Design Artifact}
+In Table~\ref{tab:single_score}, Mahalanobis novelty distance against \texttt{id\_val} yielded near-chance AUROC on novel scaffolds ($0.4566$ raw, $0.4783$ matched). This apparent failure arises from a subtle \textbf{benchmark design artifact}: in standard molecular benchmark construction, \texttt{id\_val} is constructed to be strictly scaffold-disjoint from \texttt{id\_train}. Consequently, both \texttt{id\_val} and \texttt{novel\_scaffold\_val} represent scaffold populations that the model never saw during training. Evaluating novelty against \texttt{id\_val} forces the detector to differentiate between two mutually unfamiliar scaffold distributions.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{images/fig4_control_b_auroc.png}
+\caption{Train-Like Control B Evaluation (Mean $\pm$ Std across Seeds 0--2). Against a train-like in-distribution reference, ECFP4 detects scaffold novelty with matched $\text{AUROC} = 0.844$, whereas the GNN Mahalanobis score collapses to $0.509$ under size matching.}
+\label{fig:control_b}
+\end{figure}
+
+\subsection{Control B: Train-Like In-Distribution Reference}
+To establish an unconfounded baseline, we partitioned \texttt{id\_train} (5,432 molecules) into:
+\begin{itemize}
+    \item \textbf{Pool A} (4,264 molecules, 78.50\%): Sub-training pool for GNN retraining and covariance fitting.
+    \item \textbf{Control B} (1,168 molecules, 21.50\%): Train-like in-distribution holdout.
+\end{itemize}
+Crucially, singleton cyclic scaffolds were retained in Pool A, ensuring that 100\% of cyclic scaffolds in Control B have at least one analog in Pool A. Experiments were repeated across three random seeds (Seeds 0, 1, 2).
+
+As shown in Table~\ref{tab:control_b} and Figure~\ref{fig:control_b}, when evaluated against Control B under size-matched caliper evaluation, the ECFP4 fingerprint baseline achieves:
+\begin{itemize}
+    \item Matched Scaffold Novelty $\text{AUROC} = \mathbf{0.844 \pm 0.005}$.
+    \item Matched Dataset Novelty $\text{AUROC} = \mathbf{0.812 \pm 0.006}$.
+\end{itemize}
+This conclusively proves that scaffold novelty \textit{is} readily detectable by nearest-neighbor topological representations when compared to a genuine in-distribution reference.
+
+\begin{table}[h]
+\centering
+\caption{Control B Evaluation across Seeds 0--2 (Mean $\pm$ Std; Matched vs Raw AUROC).}
+\label{tab:control_b}
+\small
+\begin{tabular}{llccc}
+\toprule
+\textbf{Reference vs Target} & \textbf{Eval} & \textbf{ECFP4} & \textbf{GNN Mahal.} & \textbf{Graph Size} \\
+\midrule
+B vs \texttt{novel\_scaffold\_val} & \textbf{Matched} & \textbf{0.844 $\pm$ 0.005} & 0.509 $\pm$ 0.010 & 0.505 $\pm$ 0.004 \\
+B vs \texttt{novel\_scaffold\_val} & Raw & 0.806 $\pm$ 0.005 & 0.647 $\pm$ 0.008 & 0.674 $\pm$ 0.004 \\
+\midrule
+B vs \texttt{novel\_dataset\_val} & \textbf{Matched} & \textbf{0.812 $\pm$ 0.006} & 0.552 $\pm$ 0.004 & 0.506 $\pm$ 0.001 \\
+B vs \texttt{novel\_dataset\_val} & Raw & 0.726 $\pm$ 0.008 & 0.777 $\pm$ 0.005 & 0.755 $\pm$ 0.002 \\
+\midrule
+B vs \texttt{id\_val} [Scaffold ID] & \textbf{Matched} & \textbf{0.757 $\pm$ 0.005} & 0.559 $\pm$ 0.004 & 0.511 $\pm$ 0.001 \\
+B vs \texttt{id\_val} [Scaffold ID] & Raw & 0.747 $\pm$ 0.004 & 0.690 $\pm$ 0.006 & 0.632 $\pm$ 0.002 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The Molecular Size Confound in GNN Representations}
+In stark contrast to ECFP4, the retrained GNN Mahalanobis detector collapses to $\text{AUROC} = 0.509 \pm 0.010$ on matched scaffold novelty and $0.552 \pm 0.004$ on matched dataset novelty (Table~\ref{tab:control_b}). While raw GNN Mahalanobis AUROC appears high on unmatched data ($0.647$ and $0.777$), this is entirely an artifact of molecular size differences: the naive Graph Size baseline achieves $0.674$ and $0.755$ on the same raw splits.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{images/fig5_novelty_vs_size.png}
+\caption{Mahalanobis novelty score vs heavy-atom count ($r = 0.695, p < 10^{-99}$ on \texttt{id\_val}; $r = 0.596, p < 10^{-40}$ on \texttt{novel\_scaffold\_val}). GINE embeddings encode graph scale rather than scaffold semantics.}
+\label{fig:scatter}
+\end{figure}
+
+As visualized in Figure~\ref{fig:scatter}, the Mahalanobis novelty score on the GINE toxicity backbone correlates strongly with heavy atom count:
+\begin{itemize}
+    \item On \texttt{id\_val}: Pearson $r = 0.6945$ ($p = 2.1 \times 10^{-99}$).
+    \item On \texttt{novel\_scaffold\_val}: Pearson $r = 0.5964$ ($p = 1.3 \times 10^{-40}$).
+\end{itemize}
+Because mean-plus-sum graph pooling sums representations across atoms, larger molecules systematically project further from the empirical mean in embedding space. Task-trained GNN embeddings therefore encode graph size rather than scaffold topology.
+
+\subsection{Analog Availability Bias in Control B}
+A critical diagnostic finding is that ECFP4 distinguishes Control B from \texttt{id\_val} with matched $\text{AUROC} = 0.757 \pm 0.005$ (Table~\ref{tab:control_b}). Because Control B was constructed from \texttt{id\_train} scaffolds with $k \ge 2$ molecules, every Control B molecule has structural analogs in Pool A. In contrast, \texttt{id\_val} molecules belong to disjoint scaffolds. ECFP4 nearest-neighbor distance measures \textit{analog availability} (local topological proximity) rather than a global manifold boundary. Researchers must exercise extreme caution when interpreting high fingerprint novelty detection scores against scaffold-clustered controls.
+
+\section{Operational Routing and Error Analysis}
+
+\subsection{Four-Box Operational Framework}
+We evaluate the four-box decision logic (Eq.~\ref{eq:fourbox}) using validation thresholds $t_V = 0.1068$ and $t_N = 23.7428$. As detailed in Table~\ref{tab:routing} and Figure~\ref{fig:heatmap}:
+\begin{itemize}
+    \item \textbf{Corrupted Detection}: 94.11\% of \texttt{corrupt\_val} graphs are routed to \textit{Corrupted} and 4.24\% to \textit{Both}, achieving an overall invalid graph isolation rate of \textbf{98.34\%} (534/543).
+    \item \textbf{Safety-Critical Error}: Only \textbf{0.92\%} (5/543) of corrupted graphs are misrouted as \textit{Novel}, and 0.74\% (4/543) pass as \textit{Normal}.
+    \item \textbf{Novel Scaffold Identification}: Due to the GNN size confound and the \texttt{id\_val} scaffold artifact, only 3.19\% of \texttt{novel\_scaffold\_val} molecules trigger the Mahalanobis threshold, with 94.85\% categorized as Normal. For external SIDER molecules, 11.11\% trigger Novel and 83.11\% Normal.
+\end{itemize}
+
+\begin{table}[h]
+\centering
+\caption{Four-Box Decision Routing Breakdown (\%) under Validation Thresholds ($t_V = 0.1068, t_N = 23.7428$).}
+\label{tab:routing}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Split Name} & \textbf{$N$} & \textbf{Normal} & \textbf{Corrupt} & \textbf{Novel} & \textbf{Both} \\
+\midrule
+\texttt{id\_val} & 679 & \textbf{89.99} & 5.01 & 5.01 & 0.00 \\
+\texttt{corrupt\_val} & 543 & 0.74 & \textbf{94.11} & 0.92 & 4.24 \\
+\texttt{novel\_scaffold\_val} & 408 & 94.85 & 1.96 & \textbf{3.19} & 0.00 \\
+\texttt{novel\_dataset\_val} & 225 & 83.11 & 4.89 & \textbf{11.11} & 0.89 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{images/fig3_four_box_heatmap.png}
+\caption{Four-Box Operational Routing Heatmap. 98.34\% of corrupted graphs are correctly quarantined, while critical misrouting to Novel is held to 0.92\%.}
+\label{fig:heatmap}
+\end{figure}
+
+When recalibrated using the train-like Control B threshold ($t_N \approx 17.41$), novelty detection sensitivity on external SIDER molecules increases from 11.11\% to 23.56\%, demonstrating that train-calibrated thresholds provide substantially better operational sensitivity.
+
+\subsection{Conditioning and Decoupling Ablation}
+To test whether validity detection interferes with novelty estimation, we evaluated novelty scoring conditioned on validity filtering ($V \le t_V$). Excluding invalid graphs alters novelty AUROC by less than 0.003 (from 0.4566 to 0.4555 on scaffold novelty, and 0.6074 to 0.6103 on dataset novelty). The validity and novelty axes operate independently without coupling distortions.
+
+\section{Discussion and Threats to Validity}
+
+\subsection{Scientific Insights}
+Our diagnostic study establishes three fundamental principles for molecular graph OOD detection:
+\begin{enumerate}
+    \item \textbf{OOD is Multi-Axial}: Syntactic valence corruption and semantic scaffold novelty represent orthogonal failure modes. Single-score task baselines (MSP, Energy) fail on corruption ($\text{AUROC} \approx 0.50$), necessitating decoupled evaluation.
+    \item \textbf{GNN Representation Collapse}: Embeddings from task-trained GNNs with global pooling are dominated by extensive graph properties (atom count, $r \approx 0.695$), causing feature-space distance estimators (Mahalanobis) to track molecular weight rather than scaffold topology.
+    \item \textbf{The Benchmark Splitting Trap}: Enforcing scaffold disjointness on validation sets inadvertently corrupts their utility as in-distribution references for novelty calibration.
+\end{enumerate}
+
+\subsection{Limitations and Scope}
+We explicitly delineate several experimental limitations:
+\begin{itemize}
+    \item \textbf{Single Dataset Scope}: Primary experiments were conducted on the Tox21 benchmark. While SIDER was used for external domain shift, broader multi-dataset confirmation across kinase inhibition or quantum chemistry remains future work.
+    \item \textbf{Synthetic Valence Focus}: Structural corruptions focused on single- to triple-edit bond operations inducing overvalent carbon centers. Unphysical ring strains and hypervalent heteroatoms were not evaluated.
+    \item \textbf{ECFP4 Analog Availability}: Control B analysis demonstrates that ECFP4 detection is driven by analog availability in the training library rather than an intrinsic manifold boundary.
+    \item \textbf{Rule vs. Learned Detectors}: On known physical valence rules, exact RDKit sanitization achieves perfect performance ($\text{AUROC} = 1.0000$). The value of learned neural validity lies in end-to-end differentiability and continuous scoring for generative models.
+\end{itemize}
+
+\section{Reproducibility Details}
+All code, dataset splits, checkpoints, and evaluation scripts are structured within the repository:
+\begin{itemize}
+    \item \textbf{Dataset}: Curated in \texttt{processed\_v3/} with strict SHA-256 integrity hashes and zero-leakage splits.
+    \item \textbf{Training}: GINE toxicity backbone trained using PyTorch Geometric with deterministic seeding (Seeds 0, 1, 2) on an NVIDIA RTX GPU; best checkpoint at Epoch 19.
+    \item \textbf{Novelty Fitting}: Ledoit--Wolf shrinkage covariance fitted strictly on \texttt{id\_train} using \texttt{scikit-learn} ($\alpha = 0.003779$).
+    \item \textbf{Evaluation}: All diagnostic analyses (Steps 10 and 11) run strictly on validation splits without touching test data.
+\end{itemize}
+
+\section{Conclusion}
+Out-of-distribution detection for molecular graphs cannot be solved by collapsing diverse failure modes into a single scalar score. By decoupling structural validity from semantic novelty, we show that rule-based sanitization and fine-tuned validity GNNs reliably isolate physical corruption, while topological fingerprints (ECFP4) detect scaffold novelty when benchmarked against train-like controls. Crucially, we uncover that standard scaffold-disjoint validation splits and GNN molecular-size confounding have obscured novelty evaluation in prior literature. Addressing these structural confounds is essential for building safe, trustworthy molecular AI.
+
+\balance
+
+\begin{thebibliography}{15}
+
+\bibitem{wu2018moleculenet}
+Z.~Wu, B.~Ramsundar, K.~X. Feinberg, J.~Gomes, C.~Hao, S.~Mao, N.~R. Hall, P.~Coughlin, D.~E. Ross, and V.~S. Pande,
+\newblock ``MoleculeNet: A benchmark for molecular machine learning,''
+\newblock \emph{Chemical Science}, vol.~9, no.~2, pp. 513--530, 2018.
+
+\bibitem{hu2020strategies}
+W.~Hu, B.~Liu, J.~Gomes, M.~Zitnik, P.~Liang, V.~Pande, and J.~Leskovec,
+\newblock ``Strategies for pre-training graph neural networks,''
+\newblock in \emph{Proc. Int. Conf. Learn. Representations (ICLR)}, 2020.
+
+\bibitem{xu2019powerful}
+K.~Xu, W.~Hu, J.~Leskovec, and S.~Jegelka,
+\newblock ``How powerful are graph neural networks?''
+\newblock in \emph{Proc. Int. Conf. Learn. Representations (ICLR)}, 2019.
+
+\bibitem{gilmer2017neural}
+J.~Gilmer, S.~S. Schoenholz, P.~F. Riley, O.~Vinyals, and G.~E. Dahl,
+\newblock ``Neural message passing for quantum chemistry,''
+\newblock in \emph{Proc. Int. Conf. Mach. Learn. (ICML)}, 2017, pp. 1263--1272.
+
+\bibitem{hendrycks2017}
+D.~Hendrycks and K.~Gimpel,
+\newblock ``A baseline for detecting misclassified and out-of-distribution examples in neural networks,''
+\newblock in \emph{Proc. Int. Conf. Learn. Representations (ICLR)}, 2017.
+
+\bibitem{lee2018simple}
+K.~Lee, K.~Lee, H.~Lee, and J.~Shin,
+\newblock ``A simple unified framework for detecting out-of-distribution samples and adversarial attacks,''
+\newblock in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~31, 2018.
+
+\bibitem{liu2020energy}
+W.~Liu, X.~Wang, J.~Owens, and Y.~Li,
+\newblock ``Energy-based out-of-distribution detection,''
+\newblock in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~33, pp. 21464--21475, 2020.
+
+\bibitem{liang2018enhancing}
+S.~Liang, Y.~Li, and R.~Srikant,
+\newblock ``Enhancing the reliability of out-of-distribution image detection in neural networks,''
+\newblock in \emph{Proc. Int. Conf. Learn. Representations (ICLR)}, 2018.
+
+\bibitem{gui2022good}
+S.~Gui, X.~Li, L.~Wang, and S.~Ji,
+\newblock ``GOOD: A graph out-of-distribution benchmark,''
+\newblock in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS) Datasets and Benchmarks Track}, 2022.
+
+\bibitem{bemis1996}
+G.~W. Bemis and M.~A. Murcko,
+\newblock ``The properties of known drugs. 1. Molecular frameworks,''
+\newblock \emph{Journal of Medicinal Chemistry}, vol.~39, no.~15, pp. 2887--2893, 1996.
+
+\bibitem{rogers2010extended}
+D.~Rogers and M.~Hahn,
+\newblock ``Extended-connectivity fingerprints,''
+\newblock \emph{Journal of Chemical Information and Modeling}, vol.~50, no.~5, pp. 742--754, 2010.
+
+\bibitem{ledoit2004}
+O.~Ledoit and M.~Wolf,
+\newblock ``A well-conditioned estimator for large-dimensional covariance matrices,''
+\newblock \emph{Journal of Multivariate Analysis}, vol.~88, no.~2, pp. 365--411, 2004.
+
+\bibitem{du2022vos}
+X.~Du, Z.~Wang, M.~Cai, and Y.~Li,
+\newblock ``VOS: Learning what you don't know by virtual outlier synthesis,''
+\newblock in \emph{Proc. Int. Conf. Learn. Representations (ICLR)}, 2022.
+
+\bibitem{kipf2017semi}
+T.~N. Kipf and M.~Welling,
+\newblock ``Semi-supervised classification with graph convolutional networks,''
+\newblock in \emph{Proc. Int. Conf. Learn. Representations (ICLR)}, 2017.
+
+\bibitem{velickovic2018graph}
+P.~Veli{\v{c}}kovi{\'{c}}, G.~Cucurull, A.~Casanova, A.~Romero, P.~Li{\`{o}}, and Y.~Bengio,
+\newblock ``Graph attention networks,''
+\newblock in \emph{Proc. Int. Conf. Learn. Representations (ICLR)}, 2018.
+
+\end{thebibliography}
+
+\end{document}

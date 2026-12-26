@@ -1,0 +1,282 @@
+[
+  {
+    "score": "validity",
+    "comparison": "corrupt_val_all",
+    "setting": "raw",
+    "auroc": 0.995896,
+    "aupr": 0.996077,
+    "fpr95": 0.004418,
+    "auroc_ci_lo": 0.992368,
+    "auroc_ci_hi": 0.998573
+  },
+  {
+    "score": "validity",
+    "comparison": "corrupt_val_fam_a",
+    "setting": "raw",
+    "auroc": 0.996583,
+    "aupr": 0.993252,
+    "fpr95": 0.010309,
+    "auroc_ci_lo": 0.99336,
+    "auroc_ci_hi": 0.998809
+  },
+  {
+    "score": "validity",
+    "comparison": "corrupt_val_fam_b",
+    "setting": "raw",
+    "auroc": 0.995207,
+    "aupr": 0.993382,
+    "fpr95": 0.004418,
+    "auroc_ci_lo": 0.988957,
+    "auroc_ci_hi": 0.999204
+  },
+  {
+    "score": "validity",
+    "comparison": "novel_scaffold_val",
+    "setting": "raw",
+    "auroc": 0.470081,
+    "aupr": 0.339566,
+    "fpr95": 0.913108,
+    "auroc_ci_lo": 0.433539,
+    "auroc_ci_hi": 0.504332
+  },
+  {
+    "score": "validity",
+    "comparison": "novel_dataset_val",
+    "setting": "raw",
+    "auroc": 0.511517,
+    "aupr": 0.264741,
+    "fpr95": 0.936672,
+    "auroc_ci_lo": 0.467128,
+    "auroc_ci_hi": 0.555264
+  },
+  {
+    "score": "validity",
+    "comparison": "novel_scaffold_val_matched",
+    "setting": "matched",
+    "auroc": 0.512794,
+    "aupr": 0.486166,
+    "fpr95": 0.91129,
+    "auroc_ci_lo": 0.469887,
+    "auroc_ci_hi": 0.555395
+  },
+  {
+    "score": "validity",
+    "comparison": "novel_dataset_val_matched",
+    "setting": "matched",
+    "auroc": 0.56616,
+    "aupr": 0.559678,
+    "fpr95": 0.919431,
+    "auroc_ci_lo": 0.510495,
+    "auroc_ci_hi": 0.619685
+  },
+  {
+    "score": "novelty",
+    "comparison": "corrupt_val_all",
+    "setting": "raw",
+    "auroc": 0.559077,
+    "aupr": 0.479769,
+    "fpr95": 0.921944,
+    "auroc_ci_lo": 0.526519,
+    "auroc_ci_hi": 0.592204
+  },
+  {
+    "score": "novelty",
+    "comparison": "corrupt_val_fam_a",
+    "setting": "raw",
+    "auroc": 0.531128,
+    "aupr": 0.305781,
+    "fpr95": 0.94109,
+    "auroc_ci_lo": 0.490844,
+    "auroc_ci_hi": 0.570079
+  },
+  {
+    "score": "novelty",
+    "comparison": "corrupt_val_fam_b",
+    "setting": "raw",
+    "auroc": 0.587129,
+    "aupr": 0.329168,
+    "fpr95": 0.907216,
+    "auroc_ci_lo": 0.547899,
+    "auroc_ci_hi": 0.626421
+  },
+  {
+    "score": "novelty",
+    "comparison": "novel_scaffold_val",
+    "setting": "raw",
+    "auroc": 0.45664,
+    "aupr": 0.344033,
+    "fpr95": 0.963181,
+    "auroc_ci_lo": 0.421917,
+    "auroc_ci_hi": 0.491909
+  },
+  {
+    "score": "novelty",
+    "comparison": "novel_dataset_val",
+    "setting": "raw",
+    "auroc": 0.607449,
+    "aupr": 0.334708,
+    "fpr95": 0.911635,
+    "auroc_ci_lo": 0.563601,
+    "auroc_ci_hi": 0.649141
+  },
+  {
+    "score": "novelty",
+    "comparison": "novel_scaffold_val_matched",
+    "setting": "matched",
+    "auroc": 0.4783,
+    "aupr": 0.495597,
+    "fpr95": 0.986559,
+    "auroc_ci_lo": 0.435154,
+    "auroc_ci_hi": 0.518321
+  },
+  {
+    "score": "novelty",
+    "comparison": "novel_dataset_val_matched",
+    "setting": "matched",
+    "auroc": 0.536174,
+    "aupr": 0.529111,
+    "fpr95": 0.952607,
+    "auroc_ci_lo": 0.480463,
+    "auroc_ci_hi": 0.590333
+  },
+  {
+    "score": "msp",
+    "comparison": "corrupt_val_all",
+    "setting": "raw",
+    "auroc": 0.519149,
+    "aupr": 0.463229,
+    "fpr95": 0.945508,
+    "auroc_ci_lo": 0.484837,
+    "auroc_ci_hi": 0.553093
+  },
+  {
+    "score": "msp",
+    "comparison": "corrupt_val_fam_a",
+    "setting": "raw",
+    "auroc": 0.553888,
+    "aupr": 0.327762,
+    "fpr95": 0.899853,
+    "auroc_ci_lo": 0.513743,
+    "auroc_ci_hi": 0.593953
+  },
+  {
+    "score": "msp",
+    "comparison": "corrupt_val_fam_b",
+    "setting": "raw",
+    "auroc": 0.484281,
+    "aupr": 0.280398,
+    "fpr95": 0.970545,
+    "auroc_ci_lo": 0.444074,
+    "auroc_ci_hi": 0.525117
+  },
+  {
+    "score": "msp",
+    "comparison": "novel_scaffold_val",
+    "setting": "raw",
+    "auroc": 0.562051,
+    "aupr": 0.422131,
+    "fpr95": 0.865979,
+    "auroc_ci_lo": 0.529144,
+    "auroc_ci_hi": 0.596035
+  },
+  {
+    "score": "msp",
+    "comparison": "novel_dataset_val",
+    "setting": "raw",
+    "auroc": 0.532273,
+    "aupr": 0.265498,
+    "fpr95": 0.896907,
+    "auroc_ci_lo": 0.488885,
+    "auroc_ci_hi": 0.572119
+  },
+  {
+    "score": "msp",
+    "comparison": "novel_scaffold_val_matched",
+    "setting": "matched",
+    "auroc": 0.507949,
+    "aupr": 0.512861,
+    "fpr95": 0.956989,
+    "auroc_ci_lo": 0.4687,
+    "auroc_ci_hi": 0.550184
+  },
+  {
+    "score": "msp",
+    "comparison": "novel_dataset_val_matched",
+    "setting": "matched",
+    "auroc": 0.514611,
+    "aupr": 0.518933,
+    "fpr95": 0.933649,
+    "auroc_ci_lo": 0.459888,
+    "auroc_ci_hi": 0.571162
+  },
+  {
+    "score": "energy",
+    "comparison": "corrupt_val_all",
+    "setting": "raw",
+    "auroc": 0.476266,
+    "aupr": 0.428035,
+    "fpr95": 0.963181,
+    "auroc_ci_lo": 0.443711,
+    "auroc_ci_hi": 0.510512
+  },
+  {
+    "score": "energy",
+    "comparison": "corrupt_val_fam_a",
+    "setting": "raw",
+    "auroc": 0.444647,
+    "aupr": 0.254399,
+    "fpr95": 0.963181,
+    "auroc_ci_lo": 0.404586,
+    "auroc_ci_hi": 0.485502
+  },
+  {
+    "score": "energy",
+    "comparison": "corrupt_val_fam_b",
+    "setting": "raw",
+    "auroc": 0.508002,
+    "aupr": 0.295233,
+    "fpr95": 0.963181,
+    "auroc_ci_lo": 0.467012,
+    "auroc_ci_hi": 0.546708
+  },
+  {
+    "score": "energy",
+    "comparison": "novel_scaffold_val",
+    "setting": "raw",
+    "auroc": 0.434668,
+    "aupr": 0.321243,
+    "fpr95": 0.963181,
+    "auroc_ci_lo": 0.400848,
+    "auroc_ci_hi": 0.467847
+  },
+  {
+    "score": "energy",
+    "comparison": "novel_dataset_val",
+    "setting": "raw",
+    "auroc": 0.471903,
+    "aupr": 0.236845,
+    "fpr95": 0.963181,
+    "auroc_ci_lo": 0.430861,
+    "auroc_ci_hi": 0.515752
+  },
+  {
+    "score": "energy",
+    "comparison": "novel_scaffold_val_matched",
+    "setting": "matched",
+    "auroc": 0.495643,
+    "aupr": 0.495456,
+    "fpr95": 0.951613,
+    "auroc_ci_lo": 0.452267,
+    "auroc_ci_hi": 0.536488
+  },
+  {
+    "score": "energy",
+    "comparison": "novel_dataset_val_matched",
+    "setting": "matched",
+    "auroc": 0.479212,
+    "aupr": 0.476098,
+    "fpr95": 0.966825,
+    "auroc_ci_lo": 0.422403,
+    "auroc_ci_hi": 0.53396
+  }
+]

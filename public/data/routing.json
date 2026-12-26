@@ -1,0 +1,57 @@
+{
+  "thresholds": {
+    "tV": 0.1068,
+    "tN": 23.7428,
+    "rule": "95th percentile on id_val (n=679)"
+  },
+  "rows": [
+    {
+      "split": "id_val",
+      "n_total": 679,
+      "normal_count": 611,
+      "corrupted_count": 34,
+      "novel_count": 34,
+      "both_count": 0,
+      "normal_frac": 0.899853,
+      "corrupted_frac": 0.050074,
+      "novel_frac": 0.050074,
+      "both_frac": 0
+    },
+    {
+      "split": "corrupt_val",
+      "n_total": 543,
+      "normal_count": 4,
+      "corrupted_count": 511,
+      "novel_count": 5,
+      "both_count": 23,
+      "normal_frac": 0.007366,
+      "corrupted_frac": 0.941068,
+      "novel_frac": 0.009208,
+      "both_frac": 0.042357
+    },
+    {
+      "split": "novel_scaffold_val",
+      "n_total": 408,
+      "normal_count": 387,
+      "corrupted_count": 8,
+      "novel_count": 13,
+      "both_count": 0,
+      "normal_frac": 0.948529,
+      "corrupted_frac": 0.019608,
+      "novel_frac": 0.031863,
+      "both_frac": 0
+    },
+    {
+      "split": "novel_dataset_val",
+      "n_total": 225,
+      "normal_count": 187,
+      "corrupted_count": 11,
+      "novel_count": 25,
+      "both_count": 2,
+      "normal_frac": 0.831111,
+      "corrupted_frac": 0.048889,
+      "novel_frac": 0.111111,
+      "both_frac": 0.008889
+    }
+  ]
+}
